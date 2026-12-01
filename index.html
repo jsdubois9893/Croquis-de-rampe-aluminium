@@ -2,221 +2,124 @@
 <html lang="fr-CA">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d5b87">
-  <meta name="description" content="Créer, enregistrer et rouvrir des croquis de rampes en aluminium, même hors ligne.">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#0b5cab">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Croquis rampe">
+  <meta name="apple-mobile-web-app-title" content="Croquis Rampe">
+  <title>Croquis de rampe aluminium</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="styles.css">
-  <title>Croquis de rampe aluminium</title>
 </head>
 <body>
-  <a class="skip-link" href="#workspace">Aller au croquis</a>
-  <header class="app-header">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">CR</div>
-      <div>
-        <h1>Croquis de rampe aluminium</h1>
-        <p class="subtitle">Application locale — chantier, mesures et dessin</p>
-      </div>
-    </div>
-    <div class="header-actions">
-      <button id="newBtn" class="button ghost" type="button">＋ Nouveau</button>
-      <button id="libraryBtn" class="button ghost" type="button">Mes croquis <span id="sketchCount" class="count-badge">0</span></button>
-      <button id="saveBtn" class="button primary" type="button">Enregistrer</button>
-    </div>
-  </header>
-
-  <div class="status-bar" role="status" aria-live="polite">
-    <span id="storageIndicator" class="status-pill"><span class="status-dot"></span> Initialisation…</span>
-    <span id="saveStatus">Brouillon local</span>
-    <span id="currentSketchLabel" class="current-sketch">Nouveau croquis</span>
+<header class="app-header">
+  <div>
+    <h1>Croquis de rampe aluminium</h1>
+    <p id="saveStatus" class="save-status" aria-live="polite">Sauvegarde automatique locale</p>
   </div>
+  <div class="header-actions">
+    <button id="newBtn" class="btn ghost" type="button">Nouveau</button>
+    <button id="libraryBtn" class="btn ghost" type="button">Mes croquis (local)</button>
+    <button id="saveBtn" class="btn primary" type="button">Enregistrer</button>
+  </div>
+</header>
 
-  <main id="workspace" class="app-shell">
-    <section id="editView" class="edit-view">
-      <aside class="details-panel" aria-label="Informations du projet">
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">Fiche chantier</p>
-            <h2>Informations</h2>
-          </div>
-          <span class="required-note">* requis pour enregistrer</span>
-        </div>
+<main>
+  <section id="editorView" class="editor-view">
+    <aside class="project-panel card" aria-label="Informations du projet">
+      <h2>Informations</h2>
+      <div class="form-grid">
+        <label>Nom du croquis<input id="drawingName" autocomplete="off" placeholder="Ex. Rampe terrasse arrière"></label>
+        <label>Client<input id="client" autocomplete="off"></label>
+        <label>Chantier / projet<input id="project" autocomplete="off"></label>
+        <label>Adresse<input id="address" autocomplete="street-address"></label>
+        <label>Section / étage<input id="section" autocomplete="off"></label>
+        <label>Date<input id="drawingDate" type="date"></label>
+        <label>Matériau<select id="material"><option>Aluminium</option><option>Autre</option></select></label>
+        <label>Couleur<input id="color" autocomplete="off" placeholder="Ex. Noir"></label>
+        <label class="full">Notes<textarea id="notes" rows="3"></textarea></label>
+      </div>
+    </aside>
 
-        <div class="form-grid">
-          <label class="field full">
-            <span>Nom du croquis *</span>
-            <input id="title" name="title" autocomplete="off" placeholder="Ex. Tremblay — galerie avant">
-          </label>
-          <label class="field">
-            <span>Client</span>
-            <input id="client" name="client" autocomplete="name" placeholder="Nom du client">
-          </label>
-          <label class="field">
-            <span>Date</span>
-            <input id="projectDate" name="projectDate" type="date">
-          </label>
-          <label class="field full">
-            <span>Chantier</span>
-            <input id="jobsite" name="jobsite" autocomplete="organization" placeholder="Nom ou numéro du chantier">
-          </label>
-          <label class="field full">
-            <span>Adresse</span>
-            <input id="address" name="address" autocomplete="street-address" placeholder="Adresse des travaux">
-          </label>
-          <label class="field">
-            <span>Section</span>
-            <input id="section" name="section" placeholder="Ex. Galerie arrière">
-          </label>
-          <label class="field">
-            <span>Couleur</span>
-            <select id="railingColor" name="railingColor">
-              <option value="">À déterminer</option>
-              <option>Noir</option><option>Blanc</option><option>Brun</option><option>Gris</option><option>Autre</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Matériau</span>
-            <select id="material" name="material">
-              <option>Aluminium</option><option>Verre et aluminium</option><option>Autre</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Configuration</span>
-            <select id="configuration" name="configuration">
-              <option value="">Sélectionner</option><option>Droite</option><option>En L</option><option>En U</option><option>Escalier</option><option>Sur mesure</option>
-            </select>
-          </label>
-        </div>
+    <section class="workspace card">
+      <div class="toolbar" role="toolbar" aria-label="Outils de dessin">
+        <button type="button" data-tool="select" class="tool active" title="Sélectionner et déplacer"><span>☝</span>Sélectionner</button>
+        <button type="button" data-tool="pen" class="tool" title="Dessin à main levée"><span>✎</span>Crayon</button>
+        <button type="button" data-tool="line" class="tool" title="Ligne droite"><span>╱</span>Ligne</button>
+        <button type="button" data-tool="arrow" class="tool" title="Flèche"><span>➜</span>Flèche</button>
+        <button type="button" data-tool="measure" class="tool" title="Ligne de cote"><span>↔</span>Mesure</button>
+        <button type="button" data-tool="text" class="tool" title="Texte"><span>T</span>Texte</button>
+        <button type="button" data-tool="column" class="tool symbol-tool" title="Colonne de rampe"><span class="symbol-preview column-preview">×</span>Colonne</button>
+        <button type="button" data-tool="post3" class="tool symbol-tool" title="Poteau de 3 pouces"><span class="symbol-preview post-preview"></span>Poteau 3 po</button>
+        <button type="button" data-tool="post175" class="tool symbol-tool" title="Poteau de 1,75 pouce"><span class="symbol-preview post-preview small"></span>Poteau 1,75 po</button>
+        <button type="button" data-tool="eraser" class="tool" title="Effacer un élément"><span>⌫</span>Gomme</button>
+      </div>
 
-        <div class="subsection-heading">
-          <h3>Mesures</h3>
-          <button id="addMeasurementBtn" class="text-button" type="button">＋ Ajouter</button>
-        </div>
-        <div id="measurements" class="measurement-list" aria-label="Liste des mesures"></div>
+      <div class="options-bar">
+        <label>Couleur <input id="strokeColor" type="color" value="#102a43"></label>
+        <label>Épaisseur <input id="strokeWidth" type="range" min="1" max="10" value="3"><output id="strokeWidthValue">3</output></label>
+        <label class="check"><input id="gridToggle" type="checkbox" checked> Grille</label>
+        <button id="undoBtn" class="btn compact" type="button">Annuler</button>
+        <button id="redoBtn" class="btn compact" type="button">Rétablir</button>
+        <button id="deleteBtn" class="btn compact danger" type="button" disabled>Supprimer la sélection</button>
+        <button id="clearBtn" class="btn compact danger-outline" type="button">Effacer le plan</button>
+      </div>
 
-        <label class="field full notes-field">
-          <span>Notes</span>
-          <textarea id="notes" name="notes" rows="4" placeholder="Détails de pose, obstacles, accès, matériel requis…"></textarea>
-        </label>
-      </aside>
-
-      <section class="drawing-panel" aria-label="Zone de dessin">
-        <div class="drawing-header">
-          <div>
-            <p class="eyebrow">Croquis tactile</p>
-            <h2>Plan de la rampe</h2>
-          </div>
-          <div class="drawing-actions">
-            <button id="undoBtn" class="icon-button" type="button" title="Annuler" aria-label="Annuler" disabled>↶</button>
-            <button id="redoBtn" class="icon-button" type="button" title="Rétablir" aria-label="Rétablir" disabled>↷</button>
-            <button id="clearBtn" class="icon-button danger-soft" type="button" title="Effacer le dessin" aria-label="Effacer le dessin">⌫</button>
-          </div>
-        </div>
-
-        <div class="toolbar" role="toolbar" aria-label="Outils de dessin">
-          <div class="tool-group" aria-label="Type d’outil">
-            <button class="tool active" data-tool="pen" type="button" aria-pressed="true">✎ <span>Crayon</span></button>
-            <button class="tool" data-tool="line" type="button" aria-pressed="false">／ <span>Ligne</span></button>
-            <button class="tool" data-tool="arrow" type="button" aria-pressed="false">➜ <span>Flèche</span></button>
-            <button class="tool" data-tool="text" type="button" aria-pressed="false">T <span>Texte</span></button>
-            <button class="tool" data-tool="eraser" type="button" aria-pressed="false">⌫ <span>Gomme</span></button>
-          </div>
-          <div class="tool-options">
-            <label class="compact-field">Couleur <input id="strokeColor" type="color" value="#12344d" aria-label="Couleur du trait"></label>
-            <label class="compact-field">Trait <input id="strokeWidth" type="range" min="2" max="18" value="4" aria-label="Épaisseur du trait"><output id="strokeWidthOutput">4</output></label>
-            <label class="switch"><input id="gridToggle" type="checkbox" checked><span>Grille</span></label>
-          </div>
-        </div>
-
-        <div id="canvasFrame" class="canvas-frame grid-visible">
-          <canvas id="drawingCanvas" width="1200" height="760" aria-label="Surface de dessin de la rampe"></canvas>
-          <p id="canvasHint" class="canvas-hint">Dessinez avec le doigt, le stylet ou la souris</p>
-        </div>
-
-        <div class="bottom-actions">
-          <button id="downloadPngBtn" class="button secondary" type="button">Télécharger PNG</button>
-          <button id="printBtn" class="button secondary" type="button">Imprimer / PDF</button>
-          <button id="finalizeBtn" class="button success" type="button">✓ Finaliser le croquis</button>
-        </div>
-      </section>
+      <div class="canvas-help" id="canvasHelp">Touchez un symbole pour le sélectionner, puis faites-le glisser pour le déplacer.</div>
+      <div id="canvasWrap" class="canvas-wrap">
+        <canvas id="drawingCanvas" aria-label="Plan de la rampe"></canvas>
+      </div>
+      <p class="legend"><strong>Symboles :</strong> carré avec X = colonne · carré vide avec cote extérieure = poteau. Les symboles se déplacent avec l’outil Sélectionner.</p>
+      <div class="workspace-actions">
+        <button id="downloadPngBtn" class="btn" type="button">Télécharger PNG</button>
+        <button id="finalizeBtn" class="btn success" type="button">✓ Finaliser le croquis</button>
+      </div>
     </section>
+  </section>
 
-    <section id="finalView" class="final-view" hidden aria-label="Aperçu final du croquis">
-      <div class="final-topbar">
-        <button id="backToEditBtn" class="button ghost dark-text" type="button">← Retour au croquis</button>
-        <div>
-          <p class="eyebrow">Document final</p>
-          <h2 id="finalTitle">Croquis de rampe</h2>
-        </div>
-        <div class="final-buttons">
-          <button id="finalSaveBtn" class="button primary" type="button">Enregistrer</button>
-          <button id="finalPrintBtn" class="button success" type="button">Imprimer / PDF</button>
-        </div>
-      </div>
-      <article id="printSheet" class="print-sheet">
-        <header class="print-header">
-          <div><span class="print-logo">CR</span><strong>Croquis de rampe aluminium</strong></div>
-          <div id="finalDate"></div>
-        </header>
-        <div id="finalDetails" class="final-details"></div>
-        <div class="final-drawing"><img id="finalImage" alt="Croquis final de la rampe"></div>
-        <div id="finalMeasurements" class="final-measurements"></div>
-        <div id="finalNotes" class="final-notes"></div>
-        <footer>Document généré localement — les données demeurent sur cet appareil.</footer>
-      </article>
-    </section>
-  </main>
+  <section id="finalView" class="final-view hidden" aria-label="Croquis finalisé">
+    <div class="final-toolbar no-print">
+      <button id="backBtn" class="btn" type="button">← Retour au croquis</button>
+      <button id="printBtn" class="btn primary" type="button">Imprimer / PDF</button>
+    </div>
+    <article id="finalSheet" class="final-sheet">
+      <header><h2>Croquis de rampe aluminium</h2><p id="finalName"></p></header>
+      <dl id="finalInfo"></dl>
+      <img id="finalImage" alt="Croquis finalisé">
+      <section><h3>Notes</h3><p id="finalNotes"></p></section>
+      <footer>Créé avec l’application Croquis de rampe aluminium</footer>
+    </article>
+  </section>
+</main>
 
-  <dialog id="libraryDialog" class="library-dialog">
-    <form method="dialog" class="dialog-shell">
-      <header class="dialog-header">
-        <div><p class="eyebrow">Sauvegarde locale</p><h2>Mes croquis</h2></div>
-        <button class="dialog-close" value="cancel" aria-label="Fermer">×</button>
-      </header>
-      <div class="library-tools">
-        <label class="search-field"><span aria-hidden="true">⌕</span><input id="librarySearch" type="search" placeholder="Rechercher client, chantier, section…" aria-label="Rechercher dans les croquis"></label>
-        <select id="librarySort" aria-label="Trier les croquis"><option value="updated-desc">Modifiés récemment</option><option value="updated-asc">Plus anciens</option><option value="title-asc">Nom A–Z</option></select>
-      </div>
-      <div id="libraryList" class="library-list"></div>
-      <div id="emptyLibrary" class="empty-state" hidden><div class="empty-icon">▱</div><h3>Aucun croquis enregistré</h3><p>Enregistrez votre premier croquis; il apparaîtra ici.</p></div>
-      <footer class="dialog-footer">
-        <div>
-          <button id="exportBackupBtn" class="button secondary" type="button">Exporter une sauvegarde</button>
-          <button id="importBackupBtn" class="button secondary" type="button">Importer</button>
-          <input id="importBackupInput" type="file" accept="application/json,.json" hidden>
-        </div>
-        <p id="libraryStorageNote">Stockage sur cet appareil seulement</p>
-      </footer>
-    </form>
-  </dialog>
+<dialog id="libraryDialog" class="dialog">
+  <form method="dialog" class="dialog-shell">
+    <header><div><h2>Mes croquis (local)</h2><p>Conservés uniquement sur cet appareil et dans ce navigateur.</p></div><button value="cancel" class="icon-btn" aria-label="Fermer">×</button></header>
+    <div class="library-controls">
+      <input id="librarySearch" type="search" placeholder="Rechercher client, chantier ou nom…">
+      <select id="librarySort" aria-label="Trier"><option value="updated-desc">Modifiés récemment</option><option value="name-asc">Nom A–Z</option><option value="date-desc">Date récente</option></select>
+    </div>
+    <div id="libraryList" class="library-list"></div>
+    <footer>
+      <button id="exportBtn" type="button" class="btn">Exporter la sauvegarde JSON</button>
+      <label class="btn file-btn">Importer une sauvegarde<input id="importInput" type="file" accept="application/json,.json"></label>
+      <button value="cancel" class="btn">Fermer</button>
+    </footer>
+  </form>
+</dialog>
 
-  <dialog id="saveDialog" class="small-dialog">
-    <form id="saveForm" method="dialog" class="dialog-shell">
-      <header class="dialog-header"><div><p class="eyebrow">Sauvegarde locale</p><h2>Enregistrer le croquis</h2></div><button id="cancelSaveTop" class="dialog-close" type="button" aria-label="Fermer">×</button></header>
-      <div class="dialog-body">
-        <label class="field full"><span>Nom du croquis *</span><input id="saveTitle" required autocomplete="off"></label>
-        <p class="helper-text">Le dessin, les mesures et tous les renseignements seront conservés sur cet appareil.</p>
-      </div>
-      <footer class="dialog-footer end"><button id="cancelSaveBtn" class="button ghost dark-text" type="button">Annuler</button><button id="confirmSaveBtn" class="button primary" type="submit">Enregistrer</button></footer>
-    </form>
-  </dialog>
+<dialog id="confirmDialog" class="confirm-dialog">
+  <form method="dialog">
+    <h2 id="confirmTitle">Confirmation</h2>
+    <p id="confirmMessage"></p>
+    <div><button value="cancel" class="btn">Annuler</button><button id="confirmOk" value="ok" class="btn danger">Confirmer</button></div>
+  </form>
+</dialog>
 
-  <dialog id="textDialog" class="small-dialog">
-    <form id="textForm" method="dialog" class="dialog-shell">
-      <header class="dialog-header"><div><p class="eyebrow">Annotation</p><h2>Ajouter du texte</h2></div><button id="cancelTextTop" class="dialog-close" type="button" aria-label="Fermer">×</button></header>
-      <div class="dialog-body"><label class="field full"><span>Texte</span><input id="canvasText" required maxlength="120" placeholder="Ex. 96 po"></label></div>
-      <footer class="dialog-footer end"><button id="cancelTextBtn" class="button ghost dark-text" type="button">Annuler</button><button class="button primary" type="submit">Ajouter</button></footer>
-    </form>
-  </dialog>
-
-  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script src="storage.js" defer></script>
-  <script src="app.js" defer></script>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="storage.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

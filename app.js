@@ -1,698 +1,211 @@
 (() => {
   'use strict';
+  const W = 1200, H = 800;
+  const canvas = document.getElementById('drawingCanvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width = W; canvas.height = H;
 
-  const $ = selector => document.querySelector(selector);
-  const $$ = selector => [...document.querySelectorAll(selector)];
-  const storage = window.CroquisStorage;
-  const canvas = $('#drawingCanvas');
-  const ctx = canvas.getContext('2d', { alpha: true });
-  const FORM_IDS = ['title', 'client', 'projectDate', 'jobsite', 'address', 'section', 'railingColor', 'material', 'configuration', 'notes'];
-
-  const state = {
-    currentId: null,
-    createdAt: null,
-    revision: 0,
-    tool: 'pen',
-    actions: [],
-    redo: [],
-    drawing: false,
-    preview: null,
-    dirty: false,
-    grid: true,
-    autoSaveTimer: null,
-    savedCount: 0,
-    draftRestored: false,
-    pendingTextPoint: null
+  const $ = id => document.getElementById(id);
+  const fields = ['drawingName','client','project','address','section','drawingDate','material','color','notes'];
+  const els = Object.fromEntries(fields.map(id => [id, $(id)]));
+  const toolButtons = [...document.querySelectorAll('[data-tool]')];
+  const helpText = {
+    select:'Touchez un élément pour le sélectionner, puis faites-le glisser. Les poteaux, leurs flèches et leur cote se déplacent ensemble.',
+    pen:'Glissez le doigt ou la souris pour dessiner librement.', line:'Glissez pour tracer une ligne droite.',
+    arrow:'Glissez pour tracer une flèche.', measure:'Glissez pour créer une cote, puis inscrivez sa valeur.',
+    text:'Touchez le plan puis inscrivez le texte.', column:'Touchez le plan pour déposer une colonne (carré avec X).',
+    post3:'Touchez le plan pour déposer un poteau vide coté 3 po.', post175:'Touchez le plan pour déposer un poteau vide coté 1,75 po.',
+    eraser:'Touchez un élément pour l’effacer.'
   };
 
-  function todayLocal() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  }
-
-  function clone(value) { return JSON.parse(JSON.stringify(value)); }
-
-  function escapeFileName(value) {
-    return (value || 'croquis-rampe').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) || 'croquis-rampe';
-  }
-
-  function formatDateTime(value) {
-    if (!value) return '—';
-    try { return new Intl.DateTimeFormat('fr-CA', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)); }
-    catch { return value; }
-  }
-
-  function formatProjectDate(value) {
-    if (!value) return '—';
-    try { return new Intl.DateTimeFormat('fr-CA', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(`${value}T12:00:00Z`)); }
-    catch { return value; }
-  }
-
-  function showToast(message, type = '') {
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`.trim();
-    toast.textContent = message;
-    $('#toastRegion').append(toast);
-    setTimeout(() => toast.remove(), 4200);
-  }
-
-  function setSaveStatus(text, status = 'neutral') {
-    $('#saveStatus').textContent = text;
-    const indicator = $('#storageIndicator');
-    indicator.classList.toggle('warning', status === 'warning');
-  }
-
-  function getFormData() {
-    const form = {};
-    FORM_IDS.forEach(id => { form[id] = $(`#${id}`).value; });
-    return form;
-  }
-
-  function setFormData(form = {}) {
-    FORM_IDS.forEach(id => {
-      const element = $(`#${id}`);
-      element.value = form[id] ?? (id === 'projectDate' ? todayLocal() : id === 'material' ? 'Aluminium' : '');
-    });
-  }
-
-  function getMeasurements() {
-    return $$('.measurement-row').map(row => ({
-      label: row.querySelector('[data-measure-label]').value.trim(),
-      value: row.querySelector('[data-measure-value]').value.trim()
-    })).filter(item => item.label || item.value);
-  }
-
-  function addMeasurement(measurement = { label: '', value: '' }, silent = false) {
-    const row = document.createElement('div');
-    row.className = 'measurement-row';
-    const label = document.createElement('input');
-    label.type = 'text'; label.placeholder = 'Mesure'; label.dataset.measureLabel = ''; label.value = measurement.label || '';
-    label.setAttribute('aria-label', 'Nom de la mesure');
-    const value = document.createElement('input');
-    value.type = 'text'; value.placeholder = 'Ex. 96 po'; value.dataset.measureValue = ''; value.value = measurement.value || '';
-    value.setAttribute('aria-label', 'Valeur de la mesure');
-    const remove = document.createElement('button');
-    remove.type = 'button'; remove.className = 'remove-measurement'; remove.textContent = '×'; remove.title = 'Supprimer cette mesure';
-    remove.addEventListener('click', () => { row.remove(); markDirty(); });
-    [label, value].forEach(input => input.addEventListener('input', markDirty));
-    row.append(label, value, remove);
-    $('#measurements').append(row);
-    if (!silent) { label.focus(); markDirty(); }
-  }
-
-  function setMeasurements(items = []) {
-    $('#measurements').replaceChildren();
-    const rows = items.length ? items : [
-      { label: 'Longueur', value: '' },
-      { label: 'Hauteur', value: '' },
-      { label: 'Espacement poteaux', value: '' }
-    ];
-    rows.forEach(item => addMeasurement(item, true));
-  }
-
-  function collectData() {
-    return {
-      form: getFormData(),
-      measurements: getMeasurements(),
-      drawing: {
-        canvasWidth: canvas.width,
-        canvasHeight: canvas.height,
-        grid: state.grid,
-        actions: clone(state.actions)
-      },
-      app: {
-        schemaVersion: window.CROQUIS_SCHEMA_VERSION,
-        lastEditedAt: new Date().toISOString()
-      }
-    };
-  }
-
-  function applyData(data = {}) {
-    setFormData(data.form || {});
-    setMeasurements(data.measurements || []);
-    state.actions = clone(data.drawing?.actions || []);
-    state.redo = [];
-    state.grid = data.drawing?.grid !== false;
-    $('#gridToggle').checked = state.grid;
-    $('#canvasFrame').classList.toggle('grid-visible', state.grid);
-    renderCanvas();
-    updateUndoRedo();
-  }
-
-  function makeDraft() {
-    return {
-      schemaVersion: window.CROQUIS_SCHEMA_VERSION,
-      currentId: state.currentId,
-      createdAt: state.createdAt,
-      revision: state.revision,
-      dirty: state.dirty,
-      data: collectData()
-    };
-  }
-
-  function markDirty() {
-    state.dirty = true;
-    setSaveStatus(state.currentId ? 'Modifications en attente…' : 'Brouillon automatique…');
-    updateCurrentLabel();
-    clearTimeout(state.autoSaveTimer);
-    state.autoSaveTimer = setTimeout(autoSave, 850);
-  }
-
-  async function autoSave() {
-    const draft = makeDraft();
-    const draftSaved = storage.saveDraft(draft);
-    if (!draftSaved) {
-      setSaveStatus('Espace local insuffisant', 'warning');
-      return;
-    }
-    if (state.currentId && $('#title').value.trim()) {
-      try {
-        await persistCurrent(false, true);
-        state.dirty = false;
-        setSaveStatus(`Sauvegarde auto • ${new Date().toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' })}`);
-      } catch (error) {
-        console.error(error);
-        setSaveStatus('Sauvegarde automatique impossible', 'warning');
-      }
-    } else {
-      setSaveStatus('Brouillon conservé sur cet appareil');
-    }
-  }
-
-  function updateCurrentLabel() {
-    const title = $('#title').value.trim() || 'Nouveau croquis';
-    $('#currentSketchLabel').textContent = `${title}${state.dirty ? ' •' : ''}`;
-  }
-
-  async function persistCurrent(notify = true, automatic = false) {
-    const title = $('#title').value.trim();
-    if (!title) throw new Error('Donnez un nom au croquis.');
-    const now = new Date().toISOString();
-    const id = state.currentId || storage.makeId();
-    const data = collectData();
-    const record = {
-      id,
-      title,
-      client: data.form.client,
-      jobsite: data.form.jobsite,
-      section: data.form.section,
-      projectDate: data.form.projectDate,
-      thumbnail: createExportCanvas({ width: 240, height: 152, grid: false }).toDataURL('image/jpeg', .72),
-      createdAt: state.createdAt || now,
-      updatedAt: now,
-      revision: state.currentId ? state.revision + 1 : 1,
-      data,
-      sync: { state: 'local-only', localRevision: state.currentId ? state.revision + 1 : 1, sharePointItemId: null, lastSyncedAt: null }
-    };
-    const saved = await storage.put(record);
-    state.currentId = saved.id;
-    state.createdAt = saved.createdAt;
-    state.revision = saved.revision;
-    state.dirty = false;
-    storage.saveDraft(makeDraft());
-    updateCurrentLabel();
-    await refreshCount();
-    if (notify && !automatic) showToast('Croquis enregistré sur cet appareil.', 'success');
-    return saved;
-  }
-
-  function openSaveDialog() {
-    const suggested = $('#title').value.trim() || [$('#client').value.trim(), $('#section').value.trim()].filter(Boolean).join(' — ') || 'Nouveau croquis';
-    $('#saveTitle').value = suggested;
-    $('#saveDialog').showModal();
-    requestAnimationFrame(() => { $('#saveTitle').focus(); $('#saveTitle').select(); });
-  }
-
-  async function requestSave() {
-    if (!$('#title').value.trim()) { openSaveDialog(); return; }
-    try { await persistCurrent(true); }
-    catch (error) { showToast(error.message || 'Impossible d’enregistrer le croquis.', 'error'); }
-  }
-
-  function resetSketch(force = false) {
-    if (!force && state.dirty && !confirm('Créer un nouveau croquis? Le brouillon actuel sera remplacé.')) return;
-    state.currentId = null;
-    state.createdAt = null;
-    state.revision = 0;
-    state.actions = [];
-    state.redo = [];
-    state.dirty = false;
-    state.grid = true;
-    setFormData({ projectDate: todayLocal(), material: 'Aluminium' });
-    setMeasurements();
-    $('#gridToggle').checked = true;
-    $('#canvasFrame').classList.add('grid-visible');
-    renderCanvas();
-    updateUndoRedo();
-    storage.clearDraft();
-    storage.saveDraft(makeDraft());
-    updateCurrentLabel();
-    setSaveStatus('Nouveau brouillon local');
-    showEditView();
-  }
-
-  function pointerPoint(event) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)),
-      y: Math.max(0, Math.min(canvas.height, (event.clientY - rect.top) * canvas.height / rect.height))
-    };
-  }
-
-  function drawingStyle() {
-    return { color: $('#strokeColor').value, width: Number($('#strokeWidth').value) };
-  }
-
-  function onPointerDown(event) {
-    if (event.button !== undefined && event.button !== 0) return;
-    event.preventDefault();
-    canvas.setPointerCapture?.(event.pointerId);
-    const point = pointerPoint(event);
-    if (state.tool === 'text') {
-      state.pendingTextPoint = point;
-      $('#canvasText').value = '';
-      $('#textDialog').showModal();
-      requestAnimationFrame(() => $('#canvasText').focus());
-      return;
-    }
-    state.drawing = true;
-    const style = drawingStyle();
-    state.preview = state.tool === 'pen' || state.tool === 'eraser'
-      ? { type: state.tool, points: [point], ...style }
-      : { type: state.tool, start: point, end: point, ...style };
-    renderCanvas();
-  }
-
-  function onPointerMove(event) {
-    if (!state.drawing || !state.preview) return;
-    event.preventDefault();
-    const point = pointerPoint(event);
-    if (state.preview.points) {
-      const previous = state.preview.points[state.preview.points.length - 1];
-      if (Math.hypot(point.x - previous.x, point.y - previous.y) > 1.5) state.preview.points.push(point);
-    } else state.preview.end = point;
-    renderCanvas();
-  }
-
-  function onPointerUp(event) {
-    if (!state.drawing || !state.preview) return;
-    event.preventDefault();
-    const action = state.preview;
-    state.drawing = false;
-    state.preview = null;
-    const meaningful = action.points ? action.points.length > 1 : Math.hypot(action.end.x - action.start.x, action.end.y - action.start.y) > 3;
-    if (meaningful) {
-      state.actions.push(action);
-      state.redo = [];
-      markDirty();
-    }
-    renderCanvas();
-    updateUndoRedo();
-  }
-
-  function drawAction(target, action, scaleX = 1, scaleY = 1) {
-    target.save();
-    target.lineCap = 'round';
-    target.lineJoin = 'round';
-    target.strokeStyle = action.color || '#12344d';
-    target.fillStyle = action.color || '#12344d';
-    target.lineWidth = Math.max(1, (action.width || 4) * Math.min(scaleX, scaleY));
-    if (action.type === 'eraser') target.globalCompositeOperation = 'destination-out';
-
-    if (action.type === 'pen' || action.type === 'eraser') {
-      const points = action.points || [];
-      if (points.length) {
-        target.beginPath();
-        target.moveTo(points[0].x * scaleX, points[0].y * scaleY);
-        for (let i = 1; i < points.length; i++) target.lineTo(points[i].x * scaleX, points[i].y * scaleY);
-        target.stroke();
-      }
-    } else if (action.type === 'line' || action.type === 'arrow') {
-      const sx = action.start.x * scaleX, sy = action.start.y * scaleY;
-      const ex = action.end.x * scaleX, ey = action.end.y * scaleY;
-      target.beginPath(); target.moveTo(sx, sy); target.lineTo(ex, ey); target.stroke();
-      if (action.type === 'arrow') {
-        const angle = Math.atan2(ey - sy, ex - sx);
-        const head = Math.max(12, 18 * Math.min(scaleX, scaleY) + target.lineWidth);
-        target.beginPath();
-        target.moveTo(ex, ey);
-        target.lineTo(ex - head * Math.cos(angle - Math.PI / 6), ey - head * Math.sin(angle - Math.PI / 6));
-        target.moveTo(ex, ey);
-        target.lineTo(ex - head * Math.cos(angle + Math.PI / 6), ey - head * Math.sin(angle + Math.PI / 6));
-        target.stroke();
-      }
-    } else if (action.type === 'text') {
-      target.globalCompositeOperation = 'source-over';
-      const fontSize = (action.fontSize || 28) * Math.min(scaleX, scaleY);
-      target.font = `700 ${fontSize}px Inter, Arial, sans-serif`;
-      target.textBaseline = 'top';
-      target.fillText(action.text || '', action.point.x * scaleX, action.point.y * scaleY);
-    }
-    target.restore();
-  }
-
-  function renderCanvas() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    [...state.actions, ...(state.preview ? [state.preview] : [])].forEach(action => drawAction(ctx, action));
-    $('#canvasFrame').classList.toggle('has-drawing', state.actions.length > 0 || !!state.preview);
-  }
-
-  function drawGrid(target, width, height) {
-    target.save();
-    target.strokeStyle = 'rgba(60, 125, 154, .12)';
-    target.lineWidth = 1;
-    const minor = width / 60;
-    for (let x = 0; x <= width; x += minor) { target.beginPath(); target.moveTo(x, 0); target.lineTo(x, height); target.stroke(); }
-    for (let y = 0; y <= height; y += minor) { target.beginPath(); target.moveTo(0, y); target.lineTo(width, y); target.stroke(); }
-    target.strokeStyle = 'rgba(60, 125, 154, .18)';
-    const major = minor * 4;
-    for (let x = 0; x <= width; x += major) { target.beginPath(); target.moveTo(x, 0); target.lineTo(x, height); target.stroke(); }
-    for (let y = 0; y <= height; y += major) { target.beginPath(); target.moveTo(0, y); target.lineTo(width, y); target.stroke(); }
-    target.restore();
-  }
-
-  function createExportCanvas(options = {}) {
-    const output = document.createElement('canvas');
-    output.width = options.width || canvas.width;
-    output.height = options.height || canvas.height;
-    const out = output.getContext('2d');
-    out.fillStyle = '#fff'; out.fillRect(0, 0, output.width, output.height);
-    if (options.grid ?? state.grid) drawGrid(out, output.width, output.height);
-    const scaleX = output.width / canvas.width, scaleY = output.height / canvas.height;
-    const layer = document.createElement('canvas');
-    layer.width = output.width;
-    layer.height = output.height;
-    const layerContext = layer.getContext('2d');
-    state.actions.forEach(action => drawAction(layerContext, action, scaleX, scaleY));
-    out.drawImage(layer, 0, 0);
-    return output;
-  }
-
-  function updateUndoRedo() {
-    $('#undoBtn').disabled = state.actions.length === 0;
-    $('#redoBtn').disabled = state.redo.length === 0;
-  }
-
-  function undo() {
-    const action = state.actions.pop();
-    if (!action) return;
-    state.redo.push(action); renderCanvas(); updateUndoRedo(); markDirty();
-  }
-
-  function redo() {
-    const action = state.redo.pop();
-    if (!action) return;
-    state.actions.push(action); renderCanvas(); updateUndoRedo(); markDirty();
-  }
-
-  function clearDrawing() {
-    if (!state.actions.length || !confirm('Effacer tout le dessin? Les informations du chantier seront conservées.')) return;
-    state.actions = []; state.redo = []; renderCanvas(); updateUndoRedo(); markDirty();
-  }
-
-  function setTool(tool) {
-    state.tool = tool;
-    $$('.tool').forEach(button => {
-      const active = button.dataset.tool === tool;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', String(active));
-    });
-    canvas.style.cursor = tool === 'text' ? 'text' : tool === 'eraser' ? 'cell' : 'crosshair';
-  }
-
-  function addFinalCell(container, label, value) {
-    if (!value) return;
-    const cell = document.createElement('div'); cell.className = 'detail-cell';
-    const caption = document.createElement('span'); caption.textContent = label;
-    const content = document.createElement('strong'); content.textContent = value;
-    cell.append(caption, content); container.append(cell);
-  }
-
-  function buildFinalView() {
-    const data = collectData();
-    $('#finalTitle').textContent = data.form.title || 'Croquis de rampe';
-    $('#finalDate').textContent = formatProjectDate(data.form.projectDate);
-    const details = $('#finalDetails'); details.replaceChildren();
-    addFinalCell(details, 'Client', data.form.client);
-    addFinalCell(details, 'Chantier', data.form.jobsite);
-    addFinalCell(details, 'Adresse', data.form.address);
-    addFinalCell(details, 'Section', data.form.section);
-    addFinalCell(details, 'Couleur', data.form.railingColor);
-    addFinalCell(details, 'Matériau', data.form.material);
-    addFinalCell(details, 'Configuration', data.form.configuration);
-    $('#finalImage').src = createExportCanvas({ grid: state.grid }).toDataURL('image/png');
-    const measures = $('#finalMeasurements'); measures.replaceChildren();
-    data.measurements.forEach(item => {
-      const chip = document.createElement('div'); chip.className = 'measure-chip';
-      const strong = document.createElement('strong'); strong.textContent = item.label || 'Mesure';
-      chip.append(strong, document.createTextNode(` : ${item.value || '—'}`)); measures.append(chip);
-    });
-    const notes = $('#finalNotes');
-    notes.textContent = data.form.notes ? `Notes : ${data.form.notes}` : '';
-    notes.hidden = !data.form.notes;
-  }
-
-  function showFinalView() {
-    buildFinalView();
-    $('#editView').hidden = true; $('#finalView').hidden = false;
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  function showEditView() {
-    $('#finalView').hidden = true; $('#editView').hidden = false;
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a'); link.href = url; link.download = filename;
-    document.body.append(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  function downloadPng() {
-    createExportCanvas({ grid: state.grid }).toBlob(blob => {
-      if (blob) downloadBlob(blob, `${escapeFileName($('#title').value)}.png`);
-    }, 'image/png');
-  }
-
-  async function refreshCount() {
-    try {
-      const items = await storage.list();
-      state.savedCount = items.length;
-      $('#sketchCount').textContent = items.length;
-    } catch (error) { console.error(error); }
-  }
-
-  function makeLibraryCard(item) {
-    const card = document.createElement('article'); card.className = 'sketch-card'; card.dataset.id = item.id;
-    const image = document.createElement('img'); image.className = 'sketch-thumbnail'; image.alt = ''; image.src = item.thumbnail || 'icons/placeholder.svg';
-    const info = document.createElement('div'); info.className = 'sketch-info';
-    const title = document.createElement('h3'); title.textContent = item.title;
-    const meta = document.createElement('div'); meta.className = 'sketch-meta';
-    [item.client, item.jobsite, item.section, `Modifié ${formatDateTime(item.updatedAt)}`].filter(Boolean).forEach(text => { const span = document.createElement('span'); span.textContent = text; meta.append(span); });
-    info.append(title, meta);
-    const actions = document.createElement('div'); actions.className = 'sketch-actions';
-    [['Ouvrir', 'open'], ['Dupliquer', 'duplicate'], ['Supprimer', 'delete']].forEach(([label, action]) => {
-      const button = document.createElement('button'); button.type = 'button'; button.className = `card-button ${action}`; button.dataset.action = action; button.textContent = label; actions.append(button);
-    });
-    card.append(image, info, actions); return card;
-  }
-
-  async function renderLibrary() {
-    let items = await storage.list();
-    const query = $('#librarySearch').value.trim().toLocaleLowerCase('fr-CA');
-    if (query) items = items.filter(item => [item.title, item.client, item.jobsite, item.section, item.data?.form?.address].join(' ').toLocaleLowerCase('fr-CA').includes(query));
-    const sort = $('#librarySort').value;
-    items.sort((a, b) => sort === 'title-asc' ? a.title.localeCompare(b.title, 'fr-CA') : sort === 'updated-asc' ? new Date(a.updatedAt) - new Date(b.updatedAt) : new Date(b.updatedAt) - new Date(a.updatedAt));
-    $('#libraryList').replaceChildren(...items.map(makeLibraryCard));
-    $('#libraryList').hidden = items.length === 0;
-    $('#emptyLibrary').hidden = items.length !== 0;
-    const estimate = await storage.getEstimate();
-    if (estimate?.quota) {
-      const used = estimate.usage || 0;
-      $('#libraryStorageNote').textContent = `${(used / 1024 / 1024).toFixed(1)} Mo utilisés localement`;
-    }
-  }
-
-  async function openLibrary() {
-    await renderLibrary();
-    $('#libraryDialog').showModal();
-  }
-
-  async function loadSketch(id) {
-    const item = await storage.get(id);
-    if (!item) throw new Error('Croquis introuvable.');
-    state.currentId = item.id;
-    state.createdAt = item.createdAt;
-    state.revision = item.revision || 1;
-    state.dirty = false;
-    applyData(item.data);
-    storage.saveDraft(makeDraft());
-    updateCurrentLabel();
-    setSaveStatus(`Ouvert • ${formatDateTime(item.updatedAt)}`);
-    $('#libraryDialog').close();
-    showEditView();
-    showToast(`« ${item.title} » est ouvert.`, 'success');
-  }
-
-  async function duplicateSketch(id) {
-    const original = await storage.get(id);
-    if (!original) return;
-    const now = new Date().toISOString();
-    const copy = clone(original);
-    copy.id = storage.makeId(); copy.title = `${original.title} — copie`; copy.createdAt = now; copy.updatedAt = now; copy.revision = 1;
-    copy.sync = { state: 'local-only', localRevision: 1, sharePointItemId: null, lastSyncedAt: null };
-    await storage.put(copy);
-    await refreshCount(); await renderLibrary();
-    showToast('Copie créée.', 'success');
-  }
-
-  async function deleteSketch(id) {
-    const item = await storage.get(id);
-    if (!item || !confirm(`Supprimer définitivement « ${item.title} » de cet appareil?`)) return;
-    await storage.delete(id);
-    if (state.currentId === id) {
-      state.currentId = null; state.createdAt = null; state.revision = 0; state.dirty = true;
-      storage.saveDraft(makeDraft()); updateCurrentLabel();
-    }
-    await refreshCount(); await renderLibrary();
-    showToast('Croquis supprimé.', 'success');
-  }
-
-  async function exportBackup() {
-    const payload = await storage.exportBackup();
-    const text = JSON.stringify(payload, null, 2);
-    downloadBlob(new Blob([text], { type: 'application/json' }), `sauvegarde-croquis-rampe-${todayLocal()}.json`);
-    showToast(`${payload.count} croquis exporté${payload.count === 1 ? '' : 's'}.`, 'success');
-  }
-
-  async function importBackupFile(file) {
-    if (!file) return;
-    try {
-      const payload = JSON.parse(await file.text());
-      const report = await storage.importBackup(payload);
-      await refreshCount(); await renderLibrary();
-      showToast(`Import terminé : ${report.added} ajouté(s), ${report.updated} mis à jour, ${report.skipped} ignoré(s).`, 'success');
-    } catch (error) { showToast(error.message || 'Import impossible.', 'error'); }
-    $('#importBackupInput').value = '';
-  }
-
-  async function restoreDraft() {
-    const draft = storage.loadDraft();
-    if (!draft?.data) { resetSketch(true); return; }
-    state.currentId = draft.currentId || null;
-    state.createdAt = draft.createdAt || null;
-    state.revision = Number(draft.revision) || 0;
-    state.dirty = !!draft.dirty;
-    applyData(draft.data);
-    state.draftRestored = true;
-    updateCurrentLabel();
-    setSaveStatus(state.dirty ? 'Brouillon restauré automatiquement' : 'Dernier croquis restauré');
-  }
-
-  async function initializeStorageStatus() {
-    await storage.ready;
-    const persistedBefore = await storage.isPersisted();
-    const persisted = persistedBefore || await storage.requestPersistence();
-    const indicator = $('#storageIndicator');
-    if (storage.mode === 'localstorage') {
-      indicator.innerHTML = '<span class="status-dot"></span> Mode local compatible';
-      indicator.classList.add('warning');
-    } else {
-      indicator.innerHTML = `<span class="status-dot"></span> Stockage local ${persisted ? 'durable' : 'actif'}`;
-    }
-  }
-
-  function bindEvents() {
-    FORM_IDS.forEach(id => $(`#${id}`).addEventListener('input', markDirty));
-    $('#title').addEventListener('input', updateCurrentLabel);
-    $('#addMeasurementBtn').addEventListener('click', () => addMeasurement());
-    $('#newBtn').addEventListener('click', () => resetSketch());
-    $('#saveBtn').addEventListener('click', requestSave);
-    $('#finalSaveBtn').addEventListener('click', requestSave);
-    $('#libraryBtn').addEventListener('click', openLibrary);
-    $('#undoBtn').addEventListener('click', undo);
-    $('#redoBtn').addEventListener('click', redo);
-    $('#clearBtn').addEventListener('click', clearDrawing);
-    $$('.tool').forEach(button => button.addEventListener('click', () => setTool(button.dataset.tool)));
-    $('#strokeWidth').addEventListener('input', () => { $('#strokeWidthOutput').value = $('#strokeWidth').value; });
-    $('#gridToggle').addEventListener('change', event => { state.grid = event.target.checked; $('#canvasFrame').classList.toggle('grid-visible', state.grid); markDirty(); });
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointermove', onPointerMove);
-    canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerUp);
-    $('#downloadPngBtn').addEventListener('click', downloadPng);
-    $('#printBtn').addEventListener('click', () => { buildFinalView(); window.print(); });
-    $('#finalPrintBtn').addEventListener('click', () => window.print());
-    $('#finalizeBtn').addEventListener('click', showFinalView);
-    $('#backToEditBtn').addEventListener('click', showEditView);
-
-    $('#saveForm').addEventListener('submit', async event => {
-      event.preventDefault();
-      const title = $('#saveTitle').value.trim();
-      if (!title) { $('#saveTitle').reportValidity(); return; }
-      $('#title').value = title;
-      $('#saveDialog').close();
-      try { await persistCurrent(true); }
-      catch (error) { showToast(error.message || 'Sauvegarde impossible.', 'error'); }
-    });
-    $('#cancelSaveTop').addEventListener('click', () => $('#saveDialog').close());
-    $('#cancelSaveBtn').addEventListener('click', () => $('#saveDialog').close());
-
-    $('#textForm').addEventListener('submit', event => {
-      event.preventDefault();
-      const text = $('#canvasText').value.trim();
-      if (!text || !state.pendingTextPoint) return;
-      const style = drawingStyle();
-      state.actions.push({ type: 'text', text, point: state.pendingTextPoint, fontSize: Math.max(22, style.width * 6), ...style });
-      state.redo = []; state.pendingTextPoint = null;
-      $('#textDialog').close(); renderCanvas(); updateUndoRedo(); markDirty();
-    });
-    $('#cancelTextTop').addEventListener('click', () => $('#textDialog').close());
-    $('#cancelTextBtn').addEventListener('click', () => $('#textDialog').close());
-    $('#textDialog').addEventListener('close', () => { state.pendingTextPoint = null; });
-
-    $('#librarySearch').addEventListener('input', renderLibrary);
-    $('#librarySort').addEventListener('change', renderLibrary);
-    $('#libraryList').addEventListener('click', async event => {
-      const button = event.target.closest('[data-action]');
-      const card = event.target.closest('.sketch-card');
-      if (!button || !card) return;
-      try {
-        if (button.dataset.action === 'open') await loadSketch(card.dataset.id);
-        if (button.dataset.action === 'duplicate') await duplicateSketch(card.dataset.id);
-        if (button.dataset.action === 'delete') await deleteSketch(card.dataset.id);
-      } catch (error) { showToast(error.message || 'Action impossible.', 'error'); }
-    });
-    $('#exportBackupBtn').addEventListener('click', exportBackup);
-    $('#importBackupBtn').addEventListener('click', () => $('#importBackupInput').click());
-    $('#importBackupInput').addEventListener('change', event => importBackupFile(event.target.files[0]));
-
-    document.addEventListener('keydown', event => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); requestSave(); }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) { event.preventDefault(); undo(); }
-      if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === 'y' || (event.shiftKey && event.key.toLowerCase() === 'z'))) { event.preventDefault(); redo(); }
-    });
-
-    window.addEventListener('beforeunload', () => { clearTimeout(state.autoSaveTimer); storage.saveDraft(makeDraft()); });
-    window.addEventListener('online', () => showToast('Connexion Internet rétablie. L’application demeure locale.', 'success'));
-    window.addEventListener('offline', () => showToast('Mode hors ligne actif. Vos croquis restent disponibles.'));
-  }
-
-  async function init() {
-    bindEvents();
-    setTool('pen');
-    await initializeStorageStatus();
-    await restoreDraft();
-    await refreshCount();
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(error => console.warn('Service worker non enregistré', error)));
-    }
-  }
-
-  init().catch(error => {
-    console.error(error);
-    showToast('L’application n’a pas pu démarrer correctement. Rechargez la page.', 'error');
+  const blank = () => ({
+    id:null, schemaVersion:2, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString(),
+    meta:{drawingName:'',client:'',project:'',address:'',section:'',drawingDate:new Date().toISOString().slice(0,10),material:'Aluminium',color:'',notes:''},
+    elements:[], grid:true
   });
+  let doc = blank();
+  let tool = 'select', selectedId = null, active = null, history = [], future = [], saveTimer, toastTimer;
+
+  function uid(){ return (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`); }
+  function clone(v){ return JSON.parse(JSON.stringify(v)); }
+  function now(){ return new Date().toISOString(); }
+  function pointFromEvent(e){ const r=canvas.getBoundingClientRect(); return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height}; }
+  function distanceToSegment(p,a,b){ const dx=b.x-a.x,dy=b.y-a.y,l2=dx*dx+dy*dy;if(!l2)return Math.hypot(p.x-a.x,p.y-a.y);let t=((p.x-a.x)*dx+(p.y-a.y)*dy)/l2;t=Math.max(0,Math.min(1,t));return Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy)); }
+  function symbolSize(kind){ return kind==='post175'?34:52; }
+
+  function arrowHead(c, from, to, size=12){
+    const a=Math.atan2(to.y-from.y,to.x-from.x), spread=.55;
+    c.beginPath(); c.moveTo(to.x,to.y); c.lineTo(to.x-size*Math.cos(a-spread),to.y-size*Math.sin(a-spread));
+    c.moveTo(to.x,to.y); c.lineTo(to.x-size*Math.cos(a+spread),to.y-size*Math.sin(a+spread)); c.stroke();
+  }
+  function drawGrid(){
+    if(!doc.grid) return;
+    ctx.save(); ctx.strokeStyle='#e6edf3';ctx.lineWidth=1;
+    for(let x=0;x<=W;x+=25){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+    for(let y=0;y<=H;y+=25){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+    ctx.strokeStyle='#d2dee8';
+    for(let x=0;x<=W;x+=100){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+    for(let y=0;y<=H;y+=100){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+    ctx.restore();
+  }
+  function drawSymbol(e){
+    const s=symbolSize(e.kind), half=s/2, selected=e.id===selectedId;
+    ctx.save(); ctx.strokeStyle=e.color||'#102a43';ctx.fillStyle='#fff';ctx.lineWidth=e.width||3;
+    ctx.fillRect(e.x-half,e.y-half,s,s);ctx.strokeRect(e.x-half,e.y-half,s,s);
+    if(e.kind==='column'){
+      ctx.beginPath();ctx.moveTo(e.x-half,e.y-half);ctx.lineTo(e.x+half,e.y+half);ctx.moveTo(e.x+half,e.y-half);ctx.lineTo(e.x-half,e.y+half);ctx.stroke();
+    } else {
+      const dimY=e.y+half+25, label=e.kind==='post3'?'3 po':'1,75 po';
+      ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(e.x-half,e.y+half+3);ctx.lineTo(e.x-half,dimY+7);ctx.moveTo(e.x+half,e.y+half+3);ctx.lineTo(e.x+half,dimY+7);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(e.x-half,dimY);ctx.lineTo(e.x+half,dimY);ctx.stroke();
+      arrowHead(ctx,{x:e.x+half,y:dimY},{x:e.x-half,y:dimY},8);arrowHead(ctx,{x:e.x-half,y:dimY},{x:e.x+half,y:dimY},8);
+      ctx.font='700 18px system-ui';ctx.textAlign='center';ctx.textBaseline='top';
+      const tw=ctx.measureText(label).width;ctx.fillStyle='#fff';ctx.fillRect(e.x-tw/2-4,dimY+7,tw+8,22);ctx.fillStyle=e.color||'#102a43';ctx.fillText(label,e.x,dimY+7);
+    }
+    if(selected){ctx.strokeStyle='#e67700';ctx.lineWidth=2;ctx.setLineDash([7,5]);const extra=e.kind==='column'?9:38;ctx.strokeRect(e.x-half-9,e.y-half-9,s+18,s+18+extra);}
+    ctx.restore();
+  }
+  function drawElement(e){
+    ctx.save();ctx.strokeStyle=e.color||'#102a43';ctx.fillStyle=e.color||'#102a43';ctx.lineWidth=e.width||3;ctx.lineCap='round';ctx.lineJoin='round';
+    if(e.type==='stroke'){
+      if(e.points.length){ctx.beginPath();ctx.moveTo(e.points[0].x,e.points[0].y);for(const p of e.points.slice(1))ctx.lineTo(p.x,p.y);ctx.stroke();}
+    } else if(['line','arrow','measure'].includes(e.type)){
+      ctx.beginPath();ctx.moveTo(e.a.x,e.a.y);ctx.lineTo(e.b.x,e.b.y);ctx.stroke();
+      if(e.type==='arrow') arrowHead(ctx,e.a,e.b,14);
+      if(e.type==='measure'){
+        arrowHead(ctx,e.b,e.a,12);arrowHead(ctx,e.a,e.b,12);
+        const mx=(e.a.x+e.b.x)/2,my=(e.a.y+e.b.y)/2;
+        if(e.label){ctx.font='700 20px system-ui';ctx.textAlign='center';ctx.textBaseline='bottom';const tw=ctx.measureText(e.label).width;ctx.fillStyle='#fff';ctx.fillRect(mx-tw/2-5,my-27,tw+10,25);ctx.fillStyle=e.color||'#102a43';ctx.fillText(e.label,mx,my-4);}
+      }
+      if(e.id===selectedId){ctx.fillStyle='#e67700';for(const p of [e.a,e.b]){ctx.beginPath();ctx.arc(p.x,p.y,7,0,Math.PI*2);ctx.fill();}}
+    } else if(e.type==='text'){
+      ctx.font=`700 ${e.size||22}px system-ui`;ctx.textBaseline='top';ctx.fillText(e.text,e.x,e.y);
+      if(e.id===selectedId){const w=ctx.measureText(e.text).width;ctx.strokeStyle='#e67700';ctx.setLineDash([6,4]);ctx.strokeRect(e.x-5,e.y-5,w+10,(e.size||22)+10);}
+    } else if(e.type==='symbol') drawSymbol(e);
+    ctx.restore();
+  }
+  function render(){ ctx.clearRect(0,0,W,H);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);drawGrid();for(const e of doc.elements)drawElement(e); }
+
+  function snapshot(){ history.push(JSON.stringify(doc.elements)); if(history.length>60)history.shift();future=[];updateUndo(); }
+  function updateUndo(){ $('undoBtn').disabled=!history.length;$('redoBtn').disabled=!future.length;$('deleteBtn').disabled=!selectedId; }
+  function undo(){ if(!history.length)return;future.push(JSON.stringify(doc.elements));doc.elements=JSON.parse(history.pop());selectedId=null;changed();updateUndo(); }
+  function redo(){ if(!future.length)return;history.push(JSON.stringify(doc.elements));doc.elements=JSON.parse(future.pop());selectedId=null;changed();updateUndo(); }
+
+  function currentColor(){return $('strokeColor').value;} function currentWidth(){return Number($('strokeWidth').value);}
+  function selectTool(name){ tool=name;toolButtons.forEach(b=>b.classList.toggle('active',b.dataset.tool===name));$('canvasHelp').textContent=helpText[name];canvas.style.cursor=name==='select'?'default':name==='eraser'?'not-allowed':'crosshair'; }
+  function hitTest(p){
+    for(let i=doc.elements.length-1;i>=0;i--){const e=doc.elements[i];
+      if(e.type==='symbol'){const s=symbolSize(e.kind), extra=e.kind==='column'?12:48;if(Math.abs(p.x-e.x)<=s/2+16&&p.y>=e.y-s/2-16&&p.y<=e.y+s/2+extra)return e;}
+      else if(e.type==='text'){ctx.font=`700 ${e.size||22}px system-ui`;if(p.x>=e.x-10&&p.x<=e.x+ctx.measureText(e.text).width+10&&p.y>=e.y-10&&p.y<=e.y+(e.size||22)+10)return e;}
+      else if(['line','arrow','measure'].includes(e.type)&&distanceToSegment(p,e.a,e.b)<18)return e;
+      else if(e.type==='stroke'&&e.points.some((q,j)=>j&&distanceToSegment(p,e.points[j-1],q)<16))return e;
+    } return null;
+  }
+  function translate(e,dx,dy){
+    if(e.type==='symbol'||e.type==='text'){e.x+=dx;e.y+=dy;}
+    else if(['line','arrow','measure'].includes(e.type)){e.a.x+=dx;e.a.y+=dy;e.b.x+=dx;e.b.y+=dy;}
+    else if(e.type==='stroke')for(const p of e.points){p.x+=dx;p.y+=dy;}
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    e.preventDefault();canvas.setPointerCapture(e.pointerId);const p=pointFromEvent(e), hit=hitTest(p);
+    if(tool==='select'){
+      selectedId=hit?.id||null;updateUndo();
+      if(hit){snapshot();active={kind:'move',id:hit.id,last:p};}
+    } else if(tool==='eraser'){
+      if(hit){snapshot();doc.elements=doc.elements.filter(x=>x.id!==hit.id);selectedId=null;changed();}
+    } else if(['column','post3','post175'].includes(tool)){
+      snapshot();const kind=tool==='column'?'column':tool==='post3'?'post3':'post175';const item={id:uid(),type:'symbol',kind,x:p.x,y:p.y,color:currentColor(),width:Math.max(2,currentWidth())};doc.elements.push(item);selectedId=item.id;changed();
+    } else if(tool==='text'){
+      const text=prompt('Texte à ajouter :','');if(text?.trim()){snapshot();const item={id:uid(),type:'text',x:p.x,y:p.y,text:text.trim(),size:22,color:currentColor()};doc.elements.push(item);selectedId=item.id;changed();}
+    } else if(tool==='pen'){
+      snapshot();const item={id:uid(),type:'stroke',points:[p],color:currentColor(),width:currentWidth()};doc.elements.push(item);active={kind:'draw',id:item.id};render();
+    } else if(['line','arrow','measure'].includes(tool)){
+      snapshot();const item={id:uid(),type:tool,a:p,b:{...p},label:'',color:currentColor(),width:currentWidth()};doc.elements.push(item);active={kind:'shape',id:item.id};render();
+    }
+    render();
+  });
+  canvas.addEventListener('pointermove', e => {
+    if(!active)return;e.preventDefault();const p=pointFromEvent(e),item=doc.elements.find(x=>x.id===active.id);if(!item)return;
+    if(active.kind==='move'){translate(item,p.x-active.last.x,p.y-active.last.y);active.last=p;}
+    else if(active.kind==='draw')item.points.push(p);else if(active.kind==='shape')item.b=p;render();
+  });
+  canvas.addEventListener('pointerup', e => {
+    if(!active)return;const item=doc.elements.find(x=>x.id===active.id),kind=active.kind;active=null;
+    if(kind==='shape'&&item&&item.type==='measure'){const label=prompt('Valeur de la mesure (ex. 48 po) :','');item.label=label?.trim()||'';}
+    changed();
+  });
+  canvas.addEventListener('pointercancel',()=>{if(active){active=null;changed();}});
+
+  function gather(){ for(const id of fields)doc.meta[id]=els[id].value;doc.grid=$('gridToggle').checked;doc.updatedAt=now();return clone(doc); }
+  function load(data){
+    doc={...blank(),...clone(data),meta:{...blank().meta,...(data.meta||{})},elements:Array.isArray(data.elements)?clone(data.elements):[]};
+    for(const id of fields)els[id].value=doc.meta[id]||'';$('gridToggle').checked=doc.grid!==false;selectedId=null;history=[];future=[];updateUndo();render();autoSave();
+  }
+  function changed(){doc.updatedAt=now();render();scheduleAutoSave();}
+  function scheduleAutoSave(){clearTimeout(saveTimer);$('saveStatus').textContent='Sauvegarde…';saveTimer=setTimeout(autoSave,450);}
+  function autoSave(){try{CroquisStorage.saveDraft(gather());$('saveStatus').textContent=`Sauvegarde automatique locale · ${new Date().toLocaleTimeString('fr-CA',{hour:'2-digit',minute:'2-digit'})}`;}catch(err){$('saveStatus').textContent='La sauvegarde locale a échoué';console.error(err);}}
+  for(const id of fields)els[id].addEventListener('input',scheduleAutoSave);
+  $('gridToggle').addEventListener('change',()=>{doc.grid=$('gridToggle').checked;changed();});
+  $('strokeWidth').addEventListener('input',()=>{$('strokeWidthValue').value=$('strokeWidth').value;});
+  toolButtons.forEach(b=>b.addEventListener('click',()=>selectTool(b.dataset.tool)));
+  $('undoBtn').addEventListener('click',undo);$('redoBtn').addEventListener('click',redo);
+  $('deleteBtn').addEventListener('click',()=>{if(!selectedId)return;snapshot();doc.elements=doc.elements.filter(e=>e.id!==selectedId);selectedId=null;changed();updateUndo();});
+
+  function confirmAction(title,message){return new Promise(resolve=>{const d=$('confirmDialog');$('confirmTitle').textContent=title;$('confirmMessage').textContent=message;d.showModal();d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true});});}
+  $('clearBtn').addEventListener('click',async()=>{if(doc.elements.length&&await confirmAction('Effacer le plan','Supprimer tous les éléments du plan?')){snapshot();doc.elements=[];selectedId=null;changed();}});
+  $('newBtn').addEventListener('click',async()=>{if(await confirmAction('Nouveau croquis','Créer un nouveau croquis? Le brouillon actuel sera remplacé.')){CroquisStorage.clearDraft();load(blank());selectTool('select');toast('Nouveau croquis créé.');}});
+
+  async function saveDrawing(){
+    gather();if(!doc.id)doc.id=uid();if(!doc.createdAt)doc.createdAt=now();doc.updatedAt=now();
+    if(!doc.meta.drawingName.trim())doc.meta.drawingName=`Croquis ${doc.meta.client||doc.meta.project||new Date().toLocaleDateString('fr-CA')}`;
+    els.drawingName.value=doc.meta.drawingName;
+    try{await CroquisStorage.put({id:doc.id,name:doc.meta.drawingName,client:doc.meta.client,project:doc.meta.project,drawingDate:doc.meta.drawingDate,createdAt:doc.createdAt,updatedAt:doc.updatedAt,data:clone(doc)});autoSave();toast('Croquis enregistré sur cet appareil.');}
+    catch(err){console.error(err);toast('Impossible d’enregistrer le croquis.');}
+  }
+  $('saveBtn').addEventListener('click',saveDrawing);
+
+  function toast(message){clearTimeout(toastTimer);$('toast').textContent=message;$('toast').classList.add('show');toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2600);}
+  function formatDate(value){if(!value)return '—';try{return new Date(`${value}T12:00:00`).toLocaleDateString('fr-CA');}catch{return value;}}
+  async function renderLibrary(){
+    let items=await CroquisStorage.list(),q=$('librarySearch').value.trim().toLowerCase(),sort=$('librarySort').value;
+    if(q)items=items.filter(i=>[i.name,i.client,i.project].some(v=>(v||'').toLowerCase().includes(q)));
+    items.sort((a,b)=>sort==='name-asc'?(a.name||'').localeCompare(b.name||'','fr'):sort==='date-desc'?(b.drawingDate||'').localeCompare(a.drawingDate||''):(b.updatedAt||'').localeCompare(a.updatedAt||''));
+    const list=$('libraryList');list.replaceChildren();
+    if(!items.length){const e=document.createElement('div');e.className='empty';e.textContent='Aucun croquis local trouvé.';list.append(e);return;}
+    for(const item of items){const row=document.createElement('article');row.className='library-item';
+      const info=document.createElement('div'),h=document.createElement('h3'),p=document.createElement('p');h.textContent=item.name||'Croquis sans nom';p.textContent=`${item.client||'Client non indiqué'} · ${item.project||'Chantier non indiqué'} · ${formatDate(item.drawingDate)}`;info.append(h,p);
+      const actions=document.createElement('div');actions.className='library-actions';
+      const open=button('Ouvrir','btn primary'),dup=button('Dupliquer','btn'),del=button('Supprimer','btn danger-outline');
+      open.onclick=()=>{$('libraryDialog').close();load(item.data);selectTool('select');toast('Croquis ouvert.');};
+      dup.onclick=async()=>{const copy=clone(item.data);copy.id=uid();copy.createdAt=copy.updatedAt=now();copy.meta.drawingName=`${copy.meta.drawingName||'Croquis'} – copie`;await CroquisStorage.put({id:copy.id,name:copy.meta.drawingName,client:copy.meta.client,project:copy.meta.project,drawingDate:copy.meta.drawingDate,createdAt:copy.createdAt,updatedAt:copy.updatedAt,data:copy});renderLibrary();};
+      del.onclick=async()=>{if(await confirmAction('Supprimer le croquis',`Supprimer « ${item.name||'ce croquis'} » de cet appareil?`)){await CroquisStorage.remove(item.id);renderLibrary();}};
+      actions.append(open,dup,del);row.append(info,actions);list.append(row);
+    }
+  }
+  function button(text,cls){const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=text;return b;}
+  $('libraryBtn').addEventListener('click',async()=>{$('libraryDialog').showModal();await renderLibrary();});
+  $('librarySearch').addEventListener('input',renderLibrary);$('librarySort').addEventListener('change',renderLibrary);
+  $('exportBtn').addEventListener('click',async()=>{const payload=await CroquisStorage.exportAll();downloadBlob(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),`sauvegarde-croquis-${new Date().toISOString().slice(0,10)}.json`);});
+  $('importInput').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{const count=await CroquisStorage.importAll(JSON.parse(await file.text()));toast(`${count} croquis importé${count>1?'s':''}.`);renderLibrary();}catch(err){toast(err.message||'Importation impossible.');}e.target.value='';});
+
+  function drawExport(){const prior=selectedId;selectedId=null;render();const url=canvas.toDataURL('image/png');selectedId=prior;render();return url;}
+  $('downloadPngBtn').addEventListener('click',()=>{canvas.toBlob(blob=>downloadBlob(blob,`${safeName(doc.meta.drawingName||'croquis-rampe')}.png`),'image/png');});
+  function safeName(v){return v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'').toLowerCase();}
+  function downloadBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+  $('finalizeBtn').addEventListener('click',()=>{
+    gather();$('finalName').textContent=doc.meta.drawingName||'Croquis sans nom';
+    const values=[['Client',doc.meta.client],['Chantier / projet',doc.meta.project],['Adresse',doc.meta.address],['Section / étage',doc.meta.section],['Date',formatDate(doc.meta.drawingDate)],['Matériau',doc.meta.material],['Couleur',doc.meta.color]];
+    const dl=$('finalInfo');dl.replaceChildren();for(const [k,v] of values){const wrap=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=v||'—';wrap.append(dt,dd);dl.append(wrap);}
+    $('finalNotes').textContent=doc.meta.notes||'Aucune note.';$('finalImage').src=drawExport();$('editorView').classList.add('hidden');$('finalView').classList.remove('hidden');window.scrollTo(0,0);autoSave();
+  });
+  $('backBtn').addEventListener('click',()=>{$('finalView').classList.add('hidden');$('editorView').classList.remove('hidden');render();});
+  $('printBtn').addEventListener('click',()=>window.print());
+
+  window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo();}else if((e.key==='Delete'||e.key==='Backspace')&&selectedId&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){$('deleteBtn').click();}});
+  window.addEventListener('resize',render);
+  if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(console.warn));
+
+  const draft=CroquisStorage.loadDraft();load(draft&&draft.schemaVersion>=2?draft:blank());selectTool('select');
 })();
